@@ -11,7 +11,7 @@ let emailWorker: Worker | null = null;
 
 
 async function processEmailDelivery(job: Job<OutgoingMailTask>): Promise<void> {
-  const { dispatchId, recipientEmail, subject, body, scheduledTime, senderId } =
+  const { dispatchId, recipientEmail, subject, body, scheduledTime, senderId, campaignId } =
     job.data;
 
   console.log(`Processing email delivery task ${dispatchId} for ${recipientEmail}`);
@@ -68,12 +68,29 @@ async function processEmailDelivery(job: Job<OutgoingMailTask>): Promise<void> {
     }
 
  
-    const sendResult = await sendEmail(recipientEmail, subject, body);
+    // Fetch the campaign owner's userId to get their OAuth2 credentials
+    const [campaigns] = await pool.execute<Array<{ userId: string }>>(
+      'SELECT userId FROM MailCampaign WHERE id = ?',
+      [campaignId]
+    );
+    const userId = campaigns.length > 0 ? campaigns[0].userId : undefined;
 
+    const sendResult = await sendEmail(recipientEmail, subject, body, userId);
+
+    let senderEmail = config.smtp.user || 'demo@reachinbox.local';
+    if (userId) {
+      const [users] = await pool.execute<Array<{ email: string; refreshToken: string | null }>>(
+        'SELECT email, refreshToken FROM `User` WHERE id = ?',
+        [userId]
+      );
+      if (users.length > 0 && users[0].refreshToken) {
+        senderEmail = users[0].email;
+      }
+    }
     
     await pool.execute(
       'UPDATE MailDispatch SET status = ?, sentTime = ?, senderEmail = ? WHERE id = ?',
-      ['SENT', new Date(), sendResult.messageId, dispatchId]
+      ['SENT', new Date(), senderEmail, dispatchId]
     );
 
     console.log(
@@ -136,7 +153,6 @@ export function startWorker(): void {
   );
 }
 
-/
 export async function stopWorker(): Promise<void> {
   if (emailWorker) {
     await emailWorker.close();

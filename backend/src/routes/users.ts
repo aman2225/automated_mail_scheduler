@@ -2,14 +2,12 @@ import { Router, Request, Response } from 'express';
 import { z } from 'zod';
 import pool from '../db/client';
 import { randomUUID } from 'crypto';
+import { config } from '../config';
 
 const router = Router();
 
 const createUserSchema = z.object({
-  googleId: z.string(),
-  email: z.string().email(),
-  name: z.string(),
-  avatar: z.string().optional(),
+  code: z.string(),
 });
 
 /**
@@ -18,7 +16,54 @@ const createUserSchema = z.object({
  */
 router.post('/', async (req: Request, res: Response) => {
   try {
-    const data = createUserSchema.parse(req.body);
+    const { code } = createUserSchema.parse(req.body);
+
+    // Exchange authorization code for tokens
+    const tokenResponse = await fetch('https://oauth2.googleapis.com/token', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/x-www-form-urlencoded',
+      },
+      body: new URLSearchParams({
+        code,
+        client_id: config.google.clientId,
+        client_secret: config.google.clientSecret,
+        redirect_uri: 'postmessage', // react-oauth/google uses postmessage for redirect_uri
+        grant_type: 'authorization_code',
+      }),
+    });
+
+    if (!tokenResponse.ok) {
+      const errorText = await tokenResponse.text();
+      console.error('Failed to exchange code for tokens:', errorText);
+      return res.status(400).json({
+        success: false,
+        error: 'Failed to exchange OAuth code',
+      });
+    }
+
+    const tokens = await tokenResponse.json();
+    const { access_token, refresh_token } = tokens;
+
+    // Get user details from Google userinfo API
+    const userInfoResponse = await fetch('https://www.googleapis.com/oauth2/v3/userinfo', {
+      headers: {
+        Authorization: `Bearer ${access_token}`,
+      },
+    });
+
+    if (!userInfoResponse.ok) {
+      return res.status(400).json({
+        success: false,
+        error: 'Failed to fetch userinfo from Google',
+      });
+    }
+
+    const userInfo = await userInfoResponse.json();
+    const googleId = userInfo.sub;
+    const email = userInfo.email;
+    const name = userInfo.name;
+    const avatar = userInfo.picture || null;
 
     // Check if user exists
     const [existingUsers] = await pool.execute<Array<{
@@ -27,43 +72,51 @@ router.post('/', async (req: Request, res: Response) => {
       email: string;
       name: string;
       avatar: string | null;
+      refreshToken: string | null;
     }>>(
       'SELECT * FROM `User` WHERE googleId = ?',
-      [data.googleId]
+      [googleId]
     );
 
     let user;
     if (existingUsers.length > 0) {
-      // Update existing user
+      // Update existing user. Keep the existing refresh token if Google didn't return a new one.
+      const updatedRefreshToken = refresh_token || existingUsers[0].refreshToken;
+
       await pool.execute(
-        'UPDATE `User` SET email = ?, name = ?, avatar = ? WHERE googleId = ?',
-        [data.email, data.name, data.avatar || null, data.googleId]
+        'UPDATE `User` SET email = ?, name = ?, avatar = ?, refreshToken = ? WHERE googleId = ?',
+        [email, name, avatar, updatedRefreshToken, googleId]
       );
       user = {
         ...existingUsers[0],
-        email: data.email,
-        name: data.name,
-        avatar: data.avatar || null,
+        email,
+        name,
+        avatar,
+        refreshToken: updatedRefreshToken,
       };
     } else {
       // Create new user
       const id = randomUUID();
       await pool.execute(
-        'INSERT INTO `User` (id, googleId, email, name, avatar) VALUES (?, ?, ?, ?, ?)',
-        [id, data.googleId, data.email, data.name, data.avatar || null]
+        'INSERT INTO `User` (id, googleId, email, name, avatar, refreshToken) VALUES (?, ?, ?, ?, ?, ?)',
+        [id, googleId, email, name, avatar, refresh_token || null]
       );
       user = {
         id,
-        googleId: data.googleId,
-        email: data.email,
-        name: data.name,
-        avatar: data.avatar || null,
+        googleId,
+        email,
+        name,
+        avatar,
+        refreshToken: refresh_token || null,
       };
     }
 
     res.json({
       success: true,
-      data: user,
+      data: {
+        user,
+        accessToken: access_token,
+      },
     });
   } catch (error: any) {
     if (error instanceof z.ZodError) {

@@ -2,6 +2,27 @@ import dotenv from 'dotenv';
 
 dotenv.config();
 
+const parseRedisUrl = () => {
+  const redisUrl = process.env.REDIS_URL;
+  if (redisUrl) {
+    try {
+      const url = new URL(redisUrl);
+      return {
+        host: url.hostname,
+        port: parseInt(url.port || '6379', 10),
+        password: url.password || undefined,
+      };
+    } catch (e) {
+      console.error('Failed to parse REDIS_URL, falling back to standard config', e);
+    }
+  }
+  return {
+    host: process.env.REDIS_HOST || 'localhost',
+    port: parseInt(process.env.REDIS_PORT || '6379', 10),
+    password: process.env.REDIS_PASSWORD || undefined,
+  };
+};
+
 export const config = {
   server: {
     port: parseInt(process.env.PORT || '3001', 10),
@@ -15,14 +36,17 @@ export const config = {
     password: process.env.DB_PASSWORD || 'password',
     name: process.env.DB_NAME || 'reachinbox_email',
   },
-  redis: {
-    host: process.env.REDIS_HOST || 'localhost',
-    port: parseInt(process.env.REDIS_PORT || '6379', 10),
-    password: process.env.REDIS_PASSWORD || undefined,
+  redis: parseRedisUrl(),
+  smtp: {
+    host: process.env.SMTP_HOST || '',
+    port: parseInt(process.env.SMTP_PORT || '587', 10),
+    secure: process.env.SMTP_SECURE === 'true',
+    user: process.env.SMTP_USER || '',
+    pass: process.env.SMTP_PASS || '',
   },
-  ethereal: {
-    user: process.env.ETHEREAL_EMAIL_USER || '',
-    pass: process.env.ETHEREAL_EMAIL_PASS || '',
+  google: {
+    clientId: process.env.GOOGLE_CLIENT_ID || '',
+    clientSecret: process.env.GOOGLE_CLIENT_SECRET || '',
   },
   rateLimiting: {
     maxEmailsPerHour: parseInt(process.env.MAX_EMAILS_PER_HOUR || '200', 10),

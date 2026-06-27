@@ -1,8 +1,5 @@
 import { Queue, QueueOptions } from 'bullmq';
 import { config } from '../config';
-
-/
-
 const schedulerConfig: QueueOptions = {
   connection: {
     host: config.redis.host,

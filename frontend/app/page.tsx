@@ -18,26 +18,10 @@ export default function LoginPage() {
   const [loading, setLoading] = useState(false);
   const [showLogin, setShowLogin] = useState(false);
 
-  const handleGoogleSuccess = async (tokenResponse: any) => {
+  const handleGoogleSuccess = async (codeResponse: any) => {
     setLoading(true);
     try {
-      // Get user info from Google
-      const userInfoResponse = await fetch(
-        'https://www.googleapis.com/oauth2/v3/userinfo',
-        {
-          headers: {
-            Authorization: `Bearer ${tokenResponse.access_token}`,
-          },
-        }
-      );
-
-      if (!userInfoResponse.ok) {
-      throw new Error('Failed to fetch user info from Google');
-    }
-
-      const userInfo = await userInfoResponse.json();
-
-      // Create or update user in backend
+      // Send code to backend to exchange for tokens and get user info
       const userResponse = await fetch(
         `${process.env.NEXT_PUBLIC_API_URL}/api/users`,
         {
@@ -46,33 +30,28 @@ export default function LoginPage() {
             'Content-Type': 'application/json',
           },
           body: JSON.stringify({
-            googleId: userInfo.sub,
-            email: userInfo.email,
-            name: userInfo.name,
-            avatar: userInfo.picture,
+            code: codeResponse.code,
           }),
         }
       );
 
-         if (!userResponse.ok) {
-      const errorText = await userResponse.text();
-      console.error('Backend error:', errorText);
-      throw new Error('Failed to create user in backend');
-    }
-
-      // const { data: user } = await userResponse.json();
+      if (!userResponse.ok) {
+        const errorText = await userResponse.text();
+        console.error('Backend error:', errorText);
+        throw new Error('Failed to login via backend');
+      }
 
       const responseData = await userResponse.json();
-    
-    if (!responseData.success || !responseData.data) {
-      throw new Error('Invalid response from server');
-    }
+      
+      if (!responseData.success || !responseData.data) {
+        throw new Error('Invalid response from server');
+      }
 
-    const user = responseData.data;
+      const { user, accessToken } = responseData.data;
 
       // Store user in localStorage (in production, use proper session management)
       localStorage.setItem('user', JSON.stringify(user));
-      localStorage.setItem('token', tokenResponse.access_token);
+      localStorage.setItem('token', accessToken);
 
       router.push('/dashboard');
     } catch (error) {
@@ -89,6 +68,8 @@ export default function LoginPage() {
       console.error('Google login failed:', error);
       alert('Google login failed. Please try again.');
     },
+    flow: 'auth-code',
+    scope: 'openid email profile https://www.googleapis.com/auth/gmail.send',
   });
 
   // Show hero section first, then login form when "Sign In" is clicked
@@ -146,6 +127,7 @@ export default function LoginPage() {
               {loading ? 'Signing in...' : 'Sign in with Google'}
             </span>
           </button>
+
         </div>
 
         {loading && (

@@ -8,6 +8,7 @@ services:
       MYSQL_PASSWORD: password
       MYSQL_DATABASE: reachinbox_email
     ports:
+      - "3307:3306"
     volumes:
       - mysql_data:/var/lib/mysql
     healthcheck:
